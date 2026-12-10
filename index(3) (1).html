@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#090909">
+<title>Monaster Admin</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#090909;color:#f5f5f5;font-family:system-ui,sans-serif}
+main{max-width:680px;margin:auto;padding:22px 16px}.brand{text-align:center;margin:14px 0 26px}
+.logo{width:62px;height:62px;border:1px solid #383838;border-radius:19px;display:grid;place-items:center;margin:auto auto 12px;font-size:28px}
+h1{font-size:27px;margin:0}.muted{color:#999;font-size:13px}.card{background:#151515;border:1px solid #292929;border-radius:17px;padding:18px;margin:14px 0}
+label{display:block;color:#bbb;font-size:13px;margin:12px 0 7px}input{width:100%;padding:13px;border-radius:10px;border:1px solid #393939;background:#0c0c0c;color:white;font-size:16px}
+button{width:100%;border:0;border-radius:10px;padding:13px;margin-top:15px;font-weight:700;background:#f2f2f2;color:#111;font-size:15px}
+button:disabled{opacity:.6}.secondary{background:#292929;color:#eee}.hidden{display:none!important}
+.msg{font-size:13px;line-height:1.7;margin-top:12px;white-space:pre-wrap;overflow-wrap:anywhere}.error{color:#ff9c9c}.ok{color:#a7efbd}
+.notice{background:#211d12;border:1px solid #514321;color:#f4dda0;border-radius:12px;padding:12px;font-size:13px;line-height:1.7}
+.row{display:flex;justify-content:space-between;align-items:center;gap:10px}.device{border:1px solid #303030;border-radius:12px;padding:13px;margin-top:10px}
+.pill{font-size:12px;padding:4px 9px;border-radius:99px;background:#193a28;color:#a7efbd}.off{background:#422020;color:#ffc0c0}
+</style>
+</head>
+<body><main>
+<header class="brand"><div class="logo">⬡</div><h1>MONASTER</h1><div class="muted">لوحة إدارة الأجهزة</div></header>
+<section id="login" class="card">
+<h2>دخول المدير</h2>
+<label>البريد الإلكتروني</label><input id="email" type="email" autocomplete="username">
+<label>كلمة مرور المدير</label><input id="password" type="password" autocomplete="current-password">
+<button id="loginBtn">تسجيل الدخول</button>
+<button id="testBtn" class="secondary">اختبار الاتصال بـ Firebase</button>
+<div id="loginMsg" class="msg" role="status"></div>
+</section>
+<section id="dashboard" class="hidden">
+<div class="card"><div class="row"><h2>لوحة التحكم</h2><button id="logoutBtn" class="secondary" style="width:auto">خروج</button></div><div class="muted">UID المدير</div><div id="uid"></div><div class="notice">احتفظ بمعرّف UID لنفسك.</div></div>
+<div class="card"><h2>إضافة جهاز</h2><label>كود الجهاز</label><input id="deviceCode" maxlength="64" placeholder="MON-001"><button id="addBtn">إضافة الجهاز</button><div id="addMsg" class="msg"></div></div>
+<div class="card"><div class="row"><h2>الأجهزة</h2><button id="refreshBtn" class="secondary" style="width:auto">تحديث</button></div><div id="deviceList" class="muted">لا توجد بيانات بعد.</div><div id="listMsg" class="msg"></div></div>
+<div class="notice">نسخة أولية لإدارة الأكواد والحالة فقط. كلمات مرور الأجهزة يجب أن تُدار عبر خدمة خادمية آمنة.</div>
+</section>
+</main>
+<script type="module">
+const $=id=>document.getElementById(id);
+const say=(id,t,ok=false)=>{$(id).textContent=t;$(id).className='msg '+(ok?'ok':'error')};
+const config={
+ apiKey:'AIzaSyA5_D7mS8w6f589RhZkPcI9XHKr92IOI_8',
+ authDomain:'monaster-e40d3.firebaseapp.com',
+ projectId:'monaster-e40d3',
+ storageBucket:'monaster-e40d3.firebasestorage.app',
+ messagingSenderId:'580097092734',
+ appId:'1:580097092734:web:303989af651d0529ef3c2f'
+};
+let auth,db,authFns,dbFns,ready=false;
+
+try {
+ const [appSdk,authSdk,firestoreSdk]=await Promise.all([
+  import('https://www.gstatic.com/firebasejs/10.12.5/firebase-app.js'),
+  import('https://www.gstatic.com/firebasejs/10.12.5/firebase-auth.js'),
+  import('https://www.gstatic.com/firebasejs/10.12.5/firebase-firestore.js')
+ ]);
+ const app=appSdk.initializeApp(config);
+ auth=authSdk.getAuth(app); db=firestoreSdk.getFirestore(app);
+ authFns=authSdk; dbFns=firestoreSdk; ready=true;
+ authSdk.onAuthStateChanged(auth,user=>{
+  $('login').classList.toggle('hidden',!!user);
+  $('dashboard').classList.toggle('hidden',!user);
+  if(user){$('uid').textContent=user.uid;loadDevices();}
+ });
+} catch(e) {
+ say('loginMsg','تعذر تحميل مكتبات Firebase.\n'+(e?.message||String(e)));
+}
+
+$('testBtn').onclick=async()=>{
+ const b=$('testBtn'); b.disabled=true;
+ say('loginMsg','جارٍ اختبار الوصول إلى خدمة Firebase...',true);
+ try{
+  const controller=new AbortController();
+  const timer=setTimeout(()=>controller.abort(),12000);
+  let response;
+  try{
+   response=await fetch('https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key='+encodeURIComponent(config.apiKey),{
+    method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({email:'diagnostic@example.invalid',password:'not-a-real-password',returnSecureToken:true}),
+    signal:controller.signal
+   });
+  } finally {clearTimeout(timer);}
+  const body=await response.json().catch(()=>({}));
+  const code=body?.error?.message||'HTTP_'+response.status;
+  if(response.status===400 && /INVALID_LOGIN_CREDENTIALS|EMAIL_NOT_FOUND|INVALID_PASSWORD/.test(code)){
+   say('loginMsg','نجح اختبار الاتصال: وصل الطلب إلى Firebase وردّ بخطأ بيانات الدخول التجريبية المتوقع.\nإذن الاتصال بالخدمة يعمل. جرّب تسجيل الدخول الآن.',true);
+  } else if(response.ok){
+   say('loginMsg','وصل الطلب إلى Firebase، لكن نتيجة الاختبار غير متوقعة. HTTP '+response.status,true);
+  } else {
+   say('loginMsg','وصلنا إلى Firebase لكن الخدمة أعادت:\n'+code+'\nHTTP '+response.status);
+  }
+ }catch(e){
+  const detail=e?.name==='AbortError'?'انتهت مهلة الاختبار بعد 12 ثانية.':'تعذر الوصول إلى Firebase: '+(e?.message||String(e));
+  say('loginMsg',detail+'\nقد يكون السبب اتصال المتصفح بالخدمة أو إعدادات الشبكة/API.');
+ }finally{b.disabled=false;}
+};
+
+$('loginBtn').onclick=async()=>{
+ const b=$('loginBtn'); b.disabled=true;
+ if(!ready){say('loginMsg','لم تكتمل تهيئة Firebase. أعد تحميل الصفحة.');b.disabled=false;return;}
+ const email=$('email').value.trim(),password=$('password').value;
+ if(!email||!password){say('loginMsg','اكتب البريد الإلكتروني وكلمة المرور.');b.disabled=false;return;}
+ say('loginMsg','الخطوة 1 من 2: جارٍ التحقق من بيانات الحساب لدى Firebase...',true);
+ try{
+  // Validate credentials directly with Google's Firebase Auth endpoint first.
+  const controller=new AbortController();
+  const timer=setTimeout(()=>controller.abort(),15000);
+  let response,result={};
+  try{
+   response=await fetch('https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key='+encodeURIComponent(config.apiKey),{
+    method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({email,password,returnSecureToken:true}),signal:controller.signal
+   });
+   result=await response.json().catch(()=>({}));
+  } finally {clearTimeout(timer);}
+  if(!response.ok){
+   const serverCode=result?.error?.message||('HTTP_'+response.status);
+   const serverMessages={
+    'INVALID_LOGIN_CREDENTIALS':'Firebase رفض البريد الإلكتروني أو كلمة المرور. راجع كتابتهما.',
+    'EMAIL_NOT_FOUND':'هذا البريد غير مسجل في مشروع Firebase الحالي.',
+    'INVALID_PASSWORD':'كلمة مرور المدير غير صحيحة.',
+    'USER_DISABLED':'حساب المدير معطّل في Firebase.',
+    'OPERATION_NOT_ALLOWED':'تسجيل الدخول بالبريد وكلمة المرور غير مفعّل.',
+    'TOO_MANY_ATTEMPTS_TRY_LATER':'محاولات كثيرة؛ انتظر قليلًا ثم أعد المحاولة.',
+    'API_KEY_INVALID':'مفتاح Firebase غير صالح.',
+    'PROJECT_NOT_FOUND':'لم يتم العثور على مشروع Firebase.'
+   };
+   say('loginMsg',(serverMessages[serverCode]||('رد Firebase: '+serverCode))+'\\nرمز التشخيص: '+serverCode);
+   return;
+  }
+  say('loginMsg','الخطوة 2 من 2: Firebase قبل بيانات الحساب. جارٍ فتح جلسة لوحة التحكم...',true);
+  let sdkTimer;
+  try{
+   await Promise.race([
+    authFns.signInWithEmailAndPassword(auth,email,password),
+    new Promise((_,reject)=>{sdkTimer=setTimeout(()=>reject(new Error('SDK_LOGIN_TIMEOUT')),15000);})
+   ]);
+   $('password').value='';
+   say('loginMsg','تم تسجيل الدخول بنجاح.',true);
+  } finally {clearTimeout(sdkTimer);}
+ }catch(e){
+  const code=e?.name==='AbortError'?'REST_LOGIN_TIMEOUT':(e?.code||e?.message||'UNKNOWN_ERROR');
+  const messages={
+   'REST_LOGIN_TIMEOUT':'انتهت مهلة التحقق من بيانات الحساب بعد 15 ثانية.',
+   'SDK_LOGIN_TIMEOUT':'Firebase أكد أن البريد وكلمة المرور صحيحان، لكن مكتبة تسجيل الدخول في الصفحة لم تُكمل فتح الجلسة خلال 15 ثانية. المشكلة في جلسة المتصفح/مكتبة Firebase وليست في كلمة المرور.',
+   'auth/unauthorized-domain':'النطاق غير مسموح في Authorized domains.',
+   'auth/network-request-failed':'تعذر اتصال مكتبة Firebase بخدمة تسجيل الدخول.',
+   'auth/invalid-api-key':'مفتاح Firebase غير صحيح.'
+  };
+  say('loginMsg',(messages[code]||('حدث خطأ: '+code))+'\\nرمز التشخيص: '+code);
+ }finally{b.disabled=false;}
+};
+
+$('logoutBtn').onclick=async()=>{try{await authFns.signOut(auth);}catch(e){say('listMsg','تعذر تسجيل الخروج: '+e.code);}};
+$('refreshBtn').onclick=loadDevices;
+$('addBtn').onclick=async()=>{
+ const code=$('deviceCode').value.trim();
+ if(!code)return say('addMsg','اكتب كود الجهاز.');
+ try{
+  await dbFns.addDoc(dbFns.collection(db,'devices'),{code,active:true,createdAt:dbFns.serverTimestamp()});
+  $('deviceCode').value='';say('addMsg','تمت الإضافة.',true);await loadDevices();
+ }catch(e){say('addMsg','تعذرت الإضافة: '+(e.code||e.message));}
+};
+async function loadDevices(){
+ try{
+  const snap=await dbFns.getDocs(dbFns.query(dbFns.collection(db,'devices'),dbFns.orderBy('createdAt','desc')));
+  const box=$('deviceList');box.replaceChildren();
+  if(snap.empty){box.textContent='لا توجد أجهزة.';return;}
+  snap.forEach(item=>{
+   const data=item.data(),card=document.createElement('div');card.className='device';
+   const row=document.createElement('div');row.className='row';
+   const name=document.createElement('b');name.textContent=data.code||'جهاز';
+   const status=document.createElement('span');status.className='pill'+(data.active?'':' off');status.textContent=data.active?'مفعّل':'متوقف';
+   const btn=document.createElement('button');btn.className='secondary';btn.textContent=data.active?'إيقاف':'تفعيل';
+   btn.onclick=async()=>{try{await dbFns.updateDoc(dbFns.doc(db,'devices',item.id),{active:!data.active});await loadDevices();}catch(e){say('listMsg','تعذر تعديل الجهاز: '+(e.code||e.message));}};
+   row.append(name,status);card.append(row,btn);box.append(card);
+  });
+ }catch(e){say('listMsg','تعذر تحميل الأجهزة: '+(e.code||e.message));}
+}
+</script>
+</body></html>
